@@ -2,10 +2,106 @@
  * StudyAgent - A Durable Object that manages individual user study sessions
  * Provides built-in state management, scheduling, and AI capabilities
  */
+
+export const DEFAULT_MAX_CONTEXT_CHARS = 12000;
+export const MAX_CONTEXT_MESSAGES = 10;
+export const MAX_STORED_MESSAGES = 50;
+export const LEGACY_ERROR_REPLY =
+  "Sorry, I encountered an error processing your request. Please try again.";
+
+export const SYSTEM_PROMPT = `You are an AI-powered study assistant. Your goal is to help students learn effectively by:
+- Answering questions clearly and concisely
+- Explaining complex topics in simple terms
+- Providing examples and analogies when helpful
+- Encouraging critical thinking
+- Remembering previous conversations to provide contextual help
+- Suggesting study techniques and memory aids
+
+Be friendly, supportive, and educational. Keep responses focused and helpful.`;
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function isLegacyErrorReply(msg) {
+  return (
+    msg &&
+    msg.role === "assistant" &&
+    msg.content === LEGACY_ERROR_REPLY
+  );
+}
+
+function messageChars(msg) {
+  return typeof msg?.content === "string" ? msg.content.length : 0;
+}
+
+/**
+ * Build the prompt sent to the model.
+ * Always includes the system prompt and the newest user message.
+ * Walks history backwards, keeping whole messages only, at most
+ * MAX_CONTEXT_MESSAGES total (including the newest user message),
+ * and staying within maxChars when possible.
+ */
+export function buildContext(
+  history,
+  newUserMessage,
+  maxChars = DEFAULT_MAX_CONTEXT_CHARS
+) {
+  const systemPrompt = { role: "system", content: SYSTEM_PROMPT };
+  const newestUser = {
+    role: "user",
+    content: typeof newUserMessage === "string" ? newUserMessage : "",
+  };
+
+  const budget = Number.isFinite(maxChars) && maxChars > 0
+    ? maxChars
+    : DEFAULT_MAX_CONTEXT_CHARS;
+
+  const selected = [];
+  let usedChars = SYSTEM_PROMPT.length + newestUser.content.length;
+  let remainingSlots = MAX_CONTEXT_MESSAGES - 1;
+
+  const prior = Array.isArray(history) ? history : [];
+  for (let i = prior.length - 1; i >= 0 && remainingSlots > 0; i--) {
+    const msg = prior[i];
+    // Skip fallback replies stored by older versions so poisoned sessions recover.
+    // Remove this filter once those sessions are no longer relevant.
+    if (isLegacyErrorReply(msg)) continue;
+    if (!msg || typeof msg.content !== "string" || !msg.role) continue;
+
+    const nextChars = usedChars + msg.content.length;
+    if (nextChars > budget) break;
+
+    selected.push({ role: msg.role, content: msg.content });
+    usedChars = nextChars;
+    remainingSlots -= 1;
+  }
+
+  selected.reverse();
+  return [systemPrompt, ...selected, newestUser];
+}
+
+export function normalizeModelText(result) {
+  const text =
+    typeof result?.response === "string" ? result.response.trim() : "";
+  return text;
+}
+
 export class StudyAgent {
   constructor(state, env) {
     this.state = state;
     this.env = env;
+    this.turnInFlight = false;
+  }
+
+  maxContextChars() {
+    const configured = Number(this.env?.MAX_CONTEXT_CHARS);
+    return Number.isFinite(configured) && configured > 0
+      ? configured
+      : DEFAULT_MAX_CONTEXT_CHARS;
   }
 
   /**
@@ -23,84 +119,68 @@ export class StudyAgent {
    * Handle incoming chat messages
    */
   async handleMessage(message) {
-    await this.initialize();
-
-    // Get chat history
-    const chatHistory = (await this.state.storage.get("chatHistory")) || [];
-
-    // Add user message to history
-    const userMessage = {
-      role: "user",
-      content: message,
-      timestamp: Date.now(),
-    };
-    chatHistory.push(userMessage);
-
-    // Prepare messages for AI with context
-    const aiMessages = this.prepareAIContext(chatHistory);
-
-    // Get AI response using Workers AI (Llama 3.3)
-    let aiResponse;
-    try {
-      const response = await this.env.AI.run(
-        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        {
-          messages: aiMessages,
-          max_tokens: 1024,
-          temperature: 0.7,
-          stream: false,
-        }
-      );
-
-      aiResponse = response.response || response;
-    } catch (error) {
-      console.error("AI Error:", error);
-      aiResponse =
-        "Sorry, I encountered an error processing your request. Please try again.";
+    if (this.turnInFlight) {
+      return { ok: false, status: 409, code: "turn_in_progress" };
     }
 
-    // Add AI response to history
-    const assistantMessage = {
-      role: "assistant",
-      content: aiResponse,
-      timestamp: Date.now(),
-    };
-    chatHistory.push(assistantMessage);
+    this.turnInFlight = true;
+    try {
+      await this.initialize();
 
-    // Store updated history (keep last 50 messages to manage storage)
-    const trimmedHistory = chatHistory.slice(-50);
-    await this.state.storage.put("chatHistory", trimmedHistory);
+      const chatHistory = (await this.state.storage.get("chatHistory")) || [];
+      const userMessage = {
+        role: "user",
+        content: message,
+        timestamp: Date.now(),
+      };
 
-    return {
-      response: aiResponse,
-      timestamp: assistantMessage.timestamp,
-    };
-  }
+      const aiMessages = buildContext(
+        chatHistory,
+        message,
+        this.maxContextChars()
+      );
 
-  /**
-   * Prepare AI context with system prompt and recent history
-   */
-  prepareAIContext(chatHistory) {
-    const systemPrompt = {
-      role: "system",
-      content: `You are an AI-powered study assistant. Your goal is to help students learn effectively by:
-- Answering questions clearly and concisely
-- Explaining complex topics in simple terms
-- Providing examples and analogies when helpful
-- Encouraging critical thinking
-- Remembering previous conversations to provide contextual help
-- Suggesting study techniques and memory aids
+      let result;
+      try {
+        result = await this.env.AI.run(
+          "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          {
+            messages: aiMessages,
+            max_tokens: 1024,
+            temperature: 0.7,
+            stream: false,
+          }
+        );
+      } catch (error) {
+        console.error("AI Error:", error);
+        return { ok: false, status: 502, code: "ai_unavailable" };
+      }
 
-Be friendly, supportive, and educational. Keep responses focused and helpful.`,
-    };
+      const aiResponse = normalizeModelText(result);
+      if (!aiResponse) {
+        console.error("AI Error: empty or non-string model response", result);
+        return { ok: false, status: 502, code: "ai_unavailable" };
+      }
 
-    // Include recent history for context (last 10 messages)
-    const recentHistory = chatHistory.slice(-10).map((msg) => ({
-      role: msg.role,
-      content: msg.content,
-    }));
+      const assistantMessage = {
+        role: "assistant",
+        content: aiResponse,
+        timestamp: Date.now(),
+      };
 
-    return [systemPrompt, ...recentHistory];
+      const trimmedHistory = [...chatHistory, userMessage, assistantMessage].slice(
+        -MAX_STORED_MESSAGES
+      );
+      await this.state.storage.put("chatHistory", trimmedHistory);
+
+      return {
+        ok: true,
+        response: aiResponse,
+        timestamp: assistantMessage.timestamp,
+      };
+    } finally {
+      this.turnInFlight = false;
+    }
   }
 
   /**
@@ -126,59 +206,73 @@ Be friendly, supportive, and educational. Keep responses focused and helpful.`,
   async searchHistory(query) {
     await this.initialize();
     const chatHistory = (await this.state.storage.get("chatHistory")) || [];
+    const needle = String(query || "").toLowerCase();
 
-    const results = chatHistory.filter((msg) =>
-      msg.content.toLowerCase().includes(query.toLowerCase())
+    return chatHistory.filter(
+      (msg) =>
+        typeof msg?.content === "string" &&
+        msg.content.toLowerCase().includes(needle)
     );
-
-    return results;
   }
 
   /**
    * Handle HTTP requests to the Durable Object
    */
   async fetch(request) {
-    const url = new URL(request.url);
-    const path = url.pathname;
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname;
 
-    // Handle WebSocket upgrade
-    if (request.headers.get("Upgrade") === "websocket") {
-      return this.handleWebSocket(request);
+      if (request.headers.get("Upgrade") === "websocket") {
+        return this.handleWebSocket(request);
+      }
+
+      if (path === "/chat" && request.method === "POST") {
+        let body;
+        try {
+          body = await request.json();
+        } catch (error) {
+          if (error instanceof SyntaxError) {
+            return jsonResponse({ error: "invalid_json" }, 400);
+          }
+          throw error;
+        }
+
+        const result = await this.handleMessage(body?.message);
+        if (!result.ok) {
+          return jsonResponse({ error: result.code }, result.status);
+        }
+        return jsonResponse({
+          response: result.response,
+          timestamp: result.timestamp,
+        });
+      }
+
+      if (path === "/history" && request.method === "GET") {
+        const limit = parseInt(url.searchParams.get("limit") || "20");
+        const history = await this.getChatHistory(limit);
+        return jsonResponse(history);
+      }
+
+      if (path === "/history" && request.method === "DELETE") {
+        const result = await this.clearHistory();
+        return jsonResponse(result);
+      }
+
+      if (path === "/search" && request.method === "GET") {
+        const query = url.searchParams.get("q");
+        const results = await this.searchHistory(query);
+        return jsonResponse(results);
+      }
+
+      return new Response("Not found", { status: 404 });
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return jsonResponse({ error: "invalid_json" }, 400);
+      }
+      console.error("Durable Object error:", error);
+      return jsonResponse({ error: "internal_error" }, 500);
     }
-
-    // REST API endpoints
-    if (path === "/chat" && request.method === "POST") {
-      const { message } = await request.json();
-      const response = await this.handleMessage(message);
-      return new Response(JSON.stringify(response), {
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    if (path === "/history" && request.method === "GET") {
-      const limit = parseInt(url.searchParams.get("limit") || "20");
-      const history = await this.getChatHistory(limit);
-      return new Response(JSON.stringify(history), {
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    if (path === "/history" && request.method === "DELETE") {
-      const result = await this.clearHistory();
-      return new Response(JSON.stringify(result), {
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    if (path === "/search" && request.method === "GET") {
-      const query = url.searchParams.get("q");
-      const results = await this.searchHistory(query);
-      return new Response(JSON.stringify(results), {
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    return new Response("Not found", { status: 404 });
   }
 
   /**
@@ -188,20 +282,28 @@ Be friendly, supportive, and educational. Keep responses focused and helpful.`,
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
-    // Accept the WebSocket connection
     server.accept();
 
-    // Handle incoming WebSocket messages
     server.addEventListener("message", async (event) => {
       try {
         const data = JSON.parse(event.data);
 
         if (data.type === "chat") {
-          const response = await this.handleMessage(data.message);
+          const result = await this.handleMessage(data.message);
+          if (!result.ok) {
+            server.send(
+              JSON.stringify({
+                type: "error",
+                code: result.code,
+              })
+            );
+            return;
+          }
           server.send(
             JSON.stringify({
               type: "response",
-              ...response,
+              response: result.response,
+              timestamp: result.timestamp,
             })
           );
         } else if (data.type === "getHistory") {
@@ -222,10 +324,11 @@ Be friendly, supportive, and educational. Keep responses focused and helpful.`,
           );
         }
       } catch (error) {
+        console.error("WebSocket handler error:", error);
         server.send(
           JSON.stringify({
             type: "error",
-            message: error.message,
+            code: "internal_error",
           })
         );
       }

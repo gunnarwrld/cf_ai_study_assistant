@@ -243,6 +243,7 @@ Create `.dev.vars` for local development:
 MAX_HISTORY_MESSAGES=50
 AI_TEMPERATURE=0.7
 AI_MAX_TOKENS=1024
+MAX_CONTEXT_CHARS=12000
 ```
 
 ---
@@ -255,8 +256,8 @@ AI_MAX_TOKENS=1024
 # Start dev server
 npm run dev
 
-# Test all endpoints
-npm test  # (if test scripts are configured)
+# Run automated tests
+npm test
 ```
 
 ### Manual Testing Checklist

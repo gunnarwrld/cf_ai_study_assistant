@@ -220,6 +220,23 @@ User Browser                Worker              Durable Object        Workers AI
 
 ---
 
+## Chat turn lifecycle
+
+Each session Durable Object runs **one chat turn at a time**. A second REST or WebSocket message that arrives while the model call is in flight gets `409` / `{type:"error", code:"turn_in_progress"}` and is not queued.
+
+A successful turn:
+
+1. Reads the stored history once.
+2. Builds a prompt from that history plus the new user message, trimmed to `MAX_CONTEXT_CHARS` and at most 10 conversation messages. Whole messages are kept or dropped; the system prompt and newest user message are always included.
+3. Calls Workers AI.
+4. Writes `[...history, userMessage, assistantMessage]` (last 50) in a **single** storage put, and only after the model returns a non-empty string.
+
+If the model throws or returns an empty/non-string result, nothing is written. REST responds with `502 {"error":"ai_unavailable"}`; WebSocket sends `{type:"error", code:"ai_unavailable"}`. The client shows a retryable error instead of treating the failure as an assistant reply.
+
+Invalid JSON returns `400 invalid_json`. Unexpected Durable Object errors return `500 internal_error` (or a WebSocket `internal_error` frame) without exception text.
+
+Older sessions may still contain the previous fallback sentence `"Sorry, I encountered an error processing your request. Please try again."`. Prompt assembly skips those stored assistant messages so later turns can recover. History itself is left unchanged.
+
 ## 🧠 AI Context Building
 
 ```
@@ -232,7 +249,7 @@ User Message: "What is photosynthesis?"
                                  │
                       ┌──────────▼──────────┐
                       │  Recent History     │
-                      │  (Last 10 messages) │
+                      │  (budget + 10 msgs) │
                       └──────────┬──────────┘
                                  │
                       ┌──────────▼──────────┐
