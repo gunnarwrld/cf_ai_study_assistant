@@ -9,9 +9,12 @@ let sessionId = localStorage.getItem("sessionId") || generateSessionId();
 let ws = null;
 let reconnectAttempts = 0;
 const MAX_RECONNECT_ATTEMPTS = 5;
+let turnInFlight = false;
+let pendingRetryMessage = null;
 
 // DOM Elements
 const messagesContainer = document.getElementById("messages");
+const chatContainer = document.getElementById("chatContainer");
 const messageInput = document.getElementById("messageInput");
 const sendBtn = document.getElementById("sendBtn");
 const clearBtn = document.getElementById("clearBtn");
@@ -25,6 +28,13 @@ const searchResults = document.getElementById("searchResults");
 const connectionStatus = document.getElementById("connectionStatus");
 const statusText = document.getElementById("statusText");
 
+const ERROR_COPY = {
+  turn_in_progress: "A reply is already in progress. Please wait, then retry.",
+  ai_unavailable: "The assistant could not reply. You can retry this message.",
+  invalid_json: "The request could not be sent. Please retry.",
+  internal_error: "Something went wrong. Please retry.",
+};
+
 // Initialize
 function init() {
   localStorage.setItem("sessionId", sessionId);
@@ -37,6 +47,16 @@ function generateSessionId() {
   return (
     "session_" + Date.now() + "_" + Math.random().toString(36).substr(2, 9)
   );
+}
+
+function setTurnInFlight(inFlight) {
+  turnInFlight = inFlight;
+  sendBtn.disabled = inFlight;
+  messageInput.disabled = inFlight;
+}
+
+function errorText(code) {
+  return ERROR_COPY[code] || ERROR_COPY.internal_error;
 }
 
 // WebSocket Connection
@@ -65,6 +85,9 @@ function connectWebSocket() {
     ws.onclose = () => {
       console.log("WebSocket disconnected");
       updateConnectionStatus(false);
+      if (turnInFlight) {
+        finishTurnFailure("internal_error");
+      }
       attemptReconnect();
     };
   } catch (error) {
@@ -85,15 +108,13 @@ function attemptReconnect() {
 
 function handleWebSocketMessage(data) {
   if (data.type === "response") {
-    removeTypingIndicator();
-    addMessage("assistant", data.response, data.timestamp);
+    finishTurnSuccess(data.response, data.timestamp);
   } else if (data.type === "history") {
     displayHistory(data.history);
   } else if (data.type === "searchResults") {
     displaySearchResults(data.results);
   } else if (data.type === "error") {
-    removeTypingIndicator();
-    addMessage("assistant", `Error: ${data.message}`, Date.now());
+    finishTurnFailure(data.code || "internal_error");
   }
 }
 
@@ -138,20 +159,44 @@ function autoResize() {
   messageInput.style.height = messageInput.scrollHeight + "px";
 }
 
+function finishTurnSuccess(response, timestamp) {
+  removeTypingIndicator();
+  clearChatError();
+  pendingRetryMessage = null;
+  addMessage("assistant", response, timestamp);
+  setTurnInFlight(false);
+}
+
+function finishTurnFailure(code) {
+  removeTypingIndicator();
+  showChatError(code, pendingRetryMessage);
+  setTurnInFlight(false);
+}
+
 // Message Handling
 async function sendMessage() {
+  if (turnInFlight) return;
+
   const message = messageInput.value.trim();
   if (!message) return;
 
-  // Add user message to UI
+  pendingRetryMessage = message;
   addMessage("user", message, Date.now());
   messageInput.value = "";
   messageInput.style.height = "auto";
+  await dispatchTurn(message);
+}
 
-  // Show typing indicator
+async function retryPendingMessage() {
+  if (turnInFlight || !pendingRetryMessage) return;
+  await dispatchTurn(pendingRetryMessage);
+}
+
+async function dispatchTurn(message) {
+  clearChatError();
+  setTurnInFlight(true);
   addTypingIndicator();
 
-  // Send via WebSocket if connected, otherwise use REST API
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(
       JSON.stringify({
@@ -159,32 +204,37 @@ async function sendMessage() {
         message: message,
       })
     );
-  } else {
-    // Fallback to REST API
-    try {
-      const response = await fetch(
-        `${WORKER_URL}/api/chat?sessionId=${sessionId}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ message }),
-        }
-      );
+    return;
+  }
 
-      const data = await response.json();
-      removeTypingIndicator();
-      addMessage("assistant", data.response, data.timestamp);
+  try {
+    const response = await fetch(
+      `${WORKER_URL}/api/chat?sessionId=${sessionId}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ message }),
+      }
+    );
+
+    let data = {};
+    try {
+      data = await response.json();
     } catch (error) {
-      removeTypingIndicator();
-      addMessage(
-        "assistant",
-        "Sorry, I encountered an error. Please try again.",
-        Date.now()
-      );
-      console.error("Error sending message:", error);
+      console.error("Error parsing chat response:", error);
     }
+
+    if (!response.ok || typeof data.response !== "string" || !data.response) {
+      finishTurnFailure(data.error || "internal_error");
+      return;
+    }
+
+    finishTurnSuccess(data.response, data.timestamp);
+  } catch (error) {
+    console.error("Error sending message:", error);
+    finishTurnFailure("internal_error");
   }
 }
 
@@ -212,6 +262,35 @@ function addMessage(role, content, timestamp) {
   scrollToBottom();
 }
 
+function showChatError(code, retryMessage) {
+  clearChatError();
+
+  const errorDiv = document.createElement("div");
+  errorDiv.className = "chat-error";
+  errorDiv.id = "chatError";
+
+  const text = document.createElement("p");
+  text.textContent = errorText(code);
+  errorDiv.appendChild(text);
+
+  if (retryMessage) {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn btn-secondary";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", retryPendingMessage);
+    errorDiv.appendChild(retryBtn);
+  }
+
+  messagesContainer.appendChild(errorDiv);
+  scrollToBottom();
+}
+
+function clearChatError() {
+  const existing = document.getElementById("chatError");
+  if (existing) existing.remove();
+}
+
 function addTypingIndicator() {
   const indicator = document.createElement("div");
   indicator.className = "typing-indicator";
@@ -229,7 +308,7 @@ function removeTypingIndicator() {
 }
 
 function scrollToBottom() {
-  messagesContainer.scrollTop = messagesContainer.scrollHeight;
+  chatContainer.scrollTop = chatContainer.scrollHeight;
 }
 
 // History Management
@@ -240,7 +319,6 @@ async function loadChatHistory() {
     );
     const history = await response.json();
 
-    // Clear initial message if there's history
     if (history.length > 0) {
       messagesContainer.innerHTML = "";
       history.forEach((msg) => {
@@ -290,6 +368,7 @@ async function clearChat() {
     );
 
     if (response.ok) {
+      pendingRetryMessage = null;
       messagesContainer.innerHTML = "";
       addMessage(
         "assistant",
