@@ -2,6 +2,10 @@
 
 A Cloudflare Worker chat demo that answers study questions with Workers AI (Llama 3.3) and keeps each session's history in a Durable Object. It is a learning project, not a hosted tutoring product with accounts or moderation.
 
+Live demo: https://cf-ai-study-assistant.gunnarwrld.workers.dev
+
+[PROMPTS.md](PROMPTS.md) records how AI prompts were used while building this project. [ARCHITECTURE.md](ARCHITECTURE.md) holds architecture diagrams. [TESTING.md](TESTING.md) is the manual testing guide. [CONTRIBUTING.md](CONTRIBUTING.md) is the contribution guide.
+
 ## Highlights
 
 - **One Worker serves the UI and the API.** `wrangler.toml` binds `./frontend` as Worker assets. `/health`, `/api/*` and WebSocket upgrades run in `worker/index.js`.
@@ -23,6 +27,16 @@ Workers AI  (@cf/meta/llama-3.3-70b-instruct-fp8-fast)
 ```
 
 The Worker reads `sessionId` from the query string, then `X-Session-ID`, then a new UUID. It strips `/api` from the path and forwards the request to the Durable Object. CORS is `Access-Control-Allow-Origin: *`.
+
+| Setting | Value in `wrangler.toml` |
+| --- | --- |
+| Worker name | `cf-ai-study-assistant` |
+| Entry | `worker/index.js` |
+| Compatibility date | `2024-01-01` |
+| Compatibility flags | `nodejs_compat` |
+| Assets | `./frontend` |
+| Durable Object binding | `STUDY_AGENT` (`StudyAgent`) |
+| Workers AI binding | `AI` |
 
 | Method | Path | Purpose |
 | --- | --- | --- |
