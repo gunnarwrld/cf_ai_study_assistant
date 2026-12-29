@@ -56,8 +56,11 @@ You need Node.js 16 or newer (`package.json` `engines`) and a Cloudflare account
 git clone https://github.com/gunnarwrld/cf_ai_study_assistant.git
 cd cf_ai_study_assistant
 npm install
+npx wrangler login
 npm run dev
 ```
+
+`npx wrangler login` is needed before `npm run dev` with Workers AI and before a deploy.
 
 Wrangler serves the app at `http://localhost:8787`. On localhost the frontend talks to that origin. On any other host it uses `https://cf-ai-study-assistant.gunnarwrld.workers.dev`.
 
