@@ -134,20 +134,28 @@ Create a test HTML file:
 4. Disconnect and reconnect
 5. Verify session persists
 
-## Performance Testing
+## Automated tests
 
-### Load Testing with curl
-
-Test concurrent requests:
+Run the Node test suite:
 
 ```bash
-for i in {1..10}; do
-  curl -X POST http://localhost:8787/api/chat?sessionId=load-test-$i \
-    -H "Content-Type: application/json" \
-    -d "{\"message\": \"Test message $i\"}" &
-done
-wait
+npm test
 ```
+
+These tests cover:
+
+- `buildContext` budget boundaries, keeping the newest user message, never cutting a message in half, the 10-message cap, and skipping stored legacy fallback replies
+- Concurrent `handleMessage` / REST turns: one completes, the other returns `409 turn_in_progress`, and history contains only the completed turn
+- Model failures (`AI.run` throws, empty string, or a result without a string `response`): REST `502 ai_unavailable`, history unchanged, no stored fallback text
+- Invalid JSON (`400 invalid_json`) and unexpected Durable Object errors (`500 internal_error` with no exception text)
+
+WebSocket failure frames use the same `handleMessage` result codes. Full socket coverage needs a Workers test harness.
+
+### Manual failure check
+
+In `wrangler dev`, temporarily unbind `AI` and send a chat message. The UI should show a retryable error, not an assistant reply. After restoring the binding, Retry should send the same text and the session should keep working.
+
+## Performance Testing
 
 ### Response Time Testing
 
@@ -155,32 +163,6 @@ wait
 time curl -X POST http://localhost:8787/api/chat?sessionId=perf-test \
   -H "Content-Type: application/json" \
   -d '{"message": "Quick test"}'
-```
-
-## Edge Cases
-
-### Test Long Messages
-
-```bash
-curl -X POST http://localhost:8787/api/chat?sessionId=edge-test \
-  -H "Content-Type: application/json" \
-  -d '{"message": "'$(python3 -c "print('A' * 5000)")'"}'
-```
-
-### Test Special Characters
-
-```bash
-curl -X POST http://localhost:8787/api/chat?sessionId=edge-test \
-  -H "Content-Type: application/json" \
-  -d '{"message": "Test with special chars: @#$%^&*()[]{}|\\/<>?"}'
-```
-
-### Test Empty Message
-
-```bash
-curl -X POST http://localhost:8787/api/chat?sessionId=edge-test \
-  -H "Content-Type: application/json" \
-  -d '{"message": ""}'
 ```
 
 ## Browser DevTools Testing
