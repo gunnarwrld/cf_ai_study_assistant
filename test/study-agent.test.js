@@ -464,6 +464,76 @@ describe("StudyAgent chat turns", () => {
     assert.equal(history[0].content, "What is gravity?");
   });
 
+  it("rejects REST search with a missing, empty, or blank query", async () => {
+    for (const history of [
+      [],
+      [{ role: "user", content: "photosynthesis notes", timestamp: 1 }],
+    ]) {
+      const storage = createStorage({ chatHistory: history });
+      const { agent } = createAgent({ storage });
+
+      for (const path of ["/search", "/search?q=", "/search?q=%20%20"]) {
+        const parsed = await readJson(
+          await agent.fetch(
+            new Request(`https://example.test${path}`, { method: "GET" })
+          )
+        );
+        assert.equal(parsed.status, 400);
+        assert.deepEqual(parsed.body, { error: "invalid_query" });
+      }
+    }
+  });
+
+  it("returns matching messages for a normal REST search query", async () => {
+    const storage = createStorage({
+      chatHistory: [
+        { role: "user", content: "Explain photosynthesis", timestamp: 1 },
+        { role: "assistant", content: "Plants convert light.", timestamp: 2 },
+      ],
+    });
+    const { agent } = createAgent({ storage });
+    const parsed = await readJson(
+      await agent.fetch(
+        new Request("https://example.test/search?q=photosynthesis", {
+          method: "GET",
+        })
+      )
+    );
+
+    assert.equal(parsed.status, 200);
+    assert.equal(parsed.body.length, 1);
+    assert.equal(parsed.body[0].content, "Explain photosynthesis");
+  });
+
+  it("rejects a WebSocket search with a missing or non-string query", async () => {
+    const storage = createStorage({
+      chatHistory: [
+        { role: "user", content: "Explain photosynthesis", timestamp: 1 },
+      ],
+    });
+    const { agent } = createAgent({ storage });
+    const server = await openTestSocket(agent);
+
+    await server.listeners.message({
+      data: JSON.stringify({ type: "search" }),
+    });
+    const afterMissing = await waitForSocketMessage(server, 1);
+    assert.deepEqual(afterMissing[0], { type: "error", code: "invalid_query" });
+
+    await server.listeners.message({
+      data: JSON.stringify({ type: "search", query: 9 }),
+    });
+    const afterNumber = await waitForSocketMessage(server, 2);
+    assert.deepEqual(afterNumber[1], { type: "error", code: "invalid_query" });
+
+    await server.listeners.message({
+      data: JSON.stringify({ type: "search", query: "photosynthesis" }),
+    });
+    const afterValid = await waitForSocketMessage(server, 3);
+    assert.equal(afterValid[2].type, "searchResults");
+    assert.equal(afterValid[2].results.length, 1);
+  });
+
   it("returns 500 with a fixed body when storage throws", async () => {
     const storage = {
       async get() {

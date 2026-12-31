@@ -86,7 +86,7 @@ There are no automated tests and no CI workflow. `npm test` prints that fact and
 
 - Coursework-style demo. No login. Anyone who knows a `sessionId` can read, search or clear that history.
 - `.dev.vars.example` lists `MAX_HISTORY_MESSAGES`, `AI_TEMPERATURE`, `AI_MAX_TOKENS` and `OPENAI_API_KEY`. The Worker never reads them. History length, token cap and temperature are hardcoded.
-- `GET /api/search` with a missing `q` calls `query.toLowerCase()` and fails.
+- `GET /api/search` with a missing, empty, or blank `q` returns `400 invalid_query`.
 - Empty, blank, or non-string chat messages are rejected with `invalid_message`.
 - [ARCHITECTURE.md](ARCHITECTURE.md) still describes Cloudflare Pages, React and an Agent SDK. The code is vanilla JS served by the Worker.
 - `dev-helper.bat` tries to open `QUICKSTART.md`, which is not in the repository.

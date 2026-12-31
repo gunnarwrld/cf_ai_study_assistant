@@ -94,6 +94,10 @@ export function isValidChatMessage(message) {
   return typeof message === "string" && message.trim() !== "";
 }
 
+export function isValidSearchQuery(query) {
+  return typeof query === "string" && query.trim() !== "";
+}
+
 export class StudyAgent {
   constructor(state, env) {
     this.state = state;
@@ -300,6 +304,9 @@ export class StudyAgent {
 
       if (path === "/search" && request.method === "GET") {
         const query = url.searchParams.get("q");
+        if (!isValidSearchQuery(query)) {
+          return jsonResponse({ error: "invalid_query" }, 400);
+        }
         const results = await this.searchHistory(query);
         return jsonResponse(results);
       }
@@ -354,6 +361,15 @@ export class StudyAgent {
             })
           );
         } else if (data.type === "search") {
+          if (!isValidSearchQuery(data.query)) {
+            server.send(
+              JSON.stringify({
+                type: "error",
+                code: "invalid_query",
+              })
+            );
+            return;
+          }
           const results = await this.searchHistory(data.query);
           server.send(
             JSON.stringify({
