@@ -136,21 +136,26 @@ Create a test HTML file:
 
 ## Automated tests
 
-Run the Node test suite:
+Run the Node test suite. It needs no Cloudflare account and no network:
 
 ```bash
 npm test
 ```
+
+GitHub Actions runs the same suite on pull requests and on `main` (`.github/workflows/ci.yml`).
 
 These tests cover:
 
 - `buildContext` budget boundaries, keeping the newest user message, never cutting a message in half, the 10-message cap, and skipping stored legacy fallback replies
 - Concurrent `handleMessage` / REST turns: one completes, the other returns `409 turn_in_progress`, and history contains only the completed turn
 - Clearing history while a turn is in flight does not restore the deleted messages when the turn finishes
+- History append and clear
+- Two sessions routed by `worker/index.js` do not see each other's history
+- A missing Workers AI binding returns REST `502 ai_unavailable` and leaves history unchanged
 - Model failures (`AI.run` throws, empty string, or a result without a string `response`): REST `502 ai_unavailable`, history unchanged, no stored fallback text
 - Invalid JSON (`400 invalid_json`) and unexpected Durable Object errors (`500 internal_error` with no exception text)
 
-WebSocket failure frames use the same `handleMessage` result codes. Full socket coverage needs a Workers test harness.
+WebSocket failure frames use the same `handleMessage` result codes. Full socket coverage needs a Workers test harness. The remaining sections below are manual checks.
 
 ### Manual failure check
 

@@ -298,6 +298,34 @@ describe("StudyAgent chat turns", () => {
     );
   });
 
+  it("appends a turn and then clears history", async () => {
+    const { agent, storage } = createAgent();
+    await agent.handleMessage("store this");
+
+    const afterAppend = await storage.get("chatHistory");
+    assert.equal(afterAppend.length, 2);
+    assert.equal(afterAppend[0].content, "store this");
+
+    const cleared = await agent.clearHistory();
+    assert.equal(cleared.success, true);
+    assert.deepEqual(await storage.get("chatHistory"), []);
+    assert.deepEqual(await agent.getChatHistory(), []);
+  });
+
+  it("returns a clean error when the AI binding is missing", async () => {
+    const storage = createStorage({ chatHistory: [] });
+    const { agent } = createAgent({
+      storage,
+      env: { AI: undefined },
+    });
+
+    const parsed = await readJson(await agent.fetch(chatRequest("hello")));
+    assert.equal(parsed.status, 502);
+    assert.deepEqual(parsed.body, { error: "ai_unavailable" });
+    assert.equal(JSON.stringify(parsed.body).includes("undefined"), false);
+    assert.deepEqual(await storage.get("chatHistory"), []);
+  });
+
   it("returns 500 with a fixed body when storage throws", async () => {
     const storage = {
       async get() {
