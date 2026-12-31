@@ -254,6 +254,50 @@ describe("StudyAgent chat turns", () => {
     assert.deepEqual(parsed.body, { error: "invalid_json" });
   });
 
+  it("does not restore cleared history when a turn finishes after clear", async () => {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    let started;
+    const firstStarted = new Promise((resolve) => {
+      started = resolve;
+    });
+
+    const existing = [
+      { role: "user", content: "old question", timestamp: 1 },
+      { role: "assistant", content: "old answer", timestamp: 2 },
+    ];
+    const storage = createStorage({ chatHistory: existing });
+    const { agent } = createAgent({
+      storage,
+      aiRun: async () => {
+        started();
+        await held;
+        return { response: "late answer" };
+      },
+    });
+
+    const turn = agent.handleMessage("question during clear");
+    await firstStarted;
+    await agent.clearHistory();
+    assert.deepEqual(await storage.get("chatHistory"), []);
+
+    release();
+    const result = await turn;
+    assert.equal(result.ok, true);
+
+    const history = await storage.get("chatHistory");
+    assert.equal(
+      history.some((msg) => msg.content === "old question"),
+      false
+    );
+    assert.equal(
+      history.some((msg) => msg.content === "old answer"),
+      false
+    );
+  });
+
   it("returns 500 with a fixed body when storage throws", async () => {
     const storage = {
       async get() {

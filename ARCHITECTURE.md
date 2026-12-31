@@ -229,7 +229,7 @@ A successful turn:
 1. Reads the stored history once.
 2. Builds a prompt from that history plus the new user message, trimmed to `MAX_CONTEXT_CHARS` and at most 10 conversation messages. Whole messages are kept or dropped; the system prompt and newest user message are always included.
 3. Calls Workers AI.
-4. Writes `[...history, userMessage, assistantMessage]` (last 50) in a **single** storage put, and only after the model returns a non-empty string.
+4. Re-reads stored history, then writes `[...latestHistory, userMessage, assistantMessage]` (last 50) in a **single** storage put, and only after the model returns a non-empty string. If history was cleared while the model call was in flight, the old messages are not written back.
 
 If the model throws or returns an empty/non-string result, nothing is written. REST responds with `502 {"error":"ai_unavailable"}`; WebSocket sends `{type:"error", code:"ai_unavailable"}`. The client shows a retryable error instead of treating the failure as an assistant reply.
 

@@ -146,6 +146,7 @@ These tests cover:
 
 - `buildContext` budget boundaries, keeping the newest user message, never cutting a message in half, the 10-message cap, and skipping stored legacy fallback replies
 - Concurrent `handleMessage` / REST turns: one completes, the other returns `409 turn_in_progress`, and history contains only the completed turn
+- Clearing history while a turn is in flight does not restore the deleted messages when the turn finishes
 - Model failures (`AI.run` throws, empty string, or a result without a string `response`): REST `502 ai_unavailable`, history unchanged, no stored fallback text
 - Invalid JSON (`400 invalid_json`) and unexpected Durable Object errors (`500 internal_error` with no exception text)
 

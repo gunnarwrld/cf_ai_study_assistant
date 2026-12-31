@@ -95,6 +95,23 @@ export class StudyAgent {
     this.state = state;
     this.env = env;
     this.turnInFlight = false;
+    this.historyEpoch = 0;
+    this.historyLock = Promise.resolve();
+  }
+
+  async withHistoryLock(fn) {
+    let release;
+    const next = new Promise((resolve) => {
+      release = resolve;
+    });
+    const previous = this.historyLock;
+    this.historyLock = next;
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   maxContextChars() {
@@ -127,6 +144,7 @@ export class StudyAgent {
     try {
       await this.initialize();
 
+      const epochAtStart = this.historyEpoch;
       const chatHistory = (await this.state.storage.get("chatHistory")) || [];
       const userMessage = {
         role: "user",
@@ -168,10 +186,20 @@ export class StudyAgent {
         timestamp: Date.now(),
       };
 
-      const trimmedHistory = [...chatHistory, userMessage, assistantMessage].slice(
-        -MAX_STORED_MESSAGES
-      );
-      await this.state.storage.put("chatHistory", trimmedHistory);
+      await this.withHistoryLock(async () => {
+        // If history was cleared during the model call, do not write the
+        // snapshot from the start of the turn back into storage.
+        const latestHistory =
+          this.historyEpoch !== epochAtStart
+            ? (await this.state.storage.get("chatHistory")) || []
+            : chatHistory;
+        const trimmedHistory = [
+          ...latestHistory,
+          userMessage,
+          assistantMessage,
+        ].slice(-MAX_STORED_MESSAGES);
+        await this.state.storage.put("chatHistory", trimmedHistory);
+      });
 
       return {
         ok: true,
@@ -196,7 +224,10 @@ export class StudyAgent {
    * Clear chat history
    */
   async clearHistory() {
-    await this.state.storage.put("chatHistory", []);
+    await this.withHistoryLock(async () => {
+      this.historyEpoch += 1;
+      await this.state.storage.put("chatHistory", []);
+    });
     return { success: true, message: "Chat history cleared" };
   }
 
