@@ -25,3 +25,4 @@ jobs:
           node --check worker/index.js
           node --check worker/study-agent.js
           node --check frontend/app.js
+          node --check frontend/api-urls.js

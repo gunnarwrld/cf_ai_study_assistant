@@ -62,7 +62,7 @@ npm run dev
 
 `npx wrangler login` is needed before `npm run dev` with Workers AI and before a deploy.
 
-Wrangler serves the app at `http://localhost:8787`. On localhost the frontend talks to that origin. On any other host it uses `https://cf-ai-study-assistant.gunnarwrld.workers.dev`.
+Wrangler serves the app at `http://localhost:8787`. The frontend talks to the origin that served the page, including `127.0.0.1` and other local ports.
 
 ```bash
 curl http://localhost:8787/health
@@ -80,12 +80,12 @@ Deploy the Worker (assets included) with `npm run deploy`. `npm run pages:deploy
 
 ## Tests and CI
 
-There are no automated tests and no CI workflow. `npm test` prints that fact and exits with code 1. Manual checks are listed in [TESTING.md](TESTING.md).
+`npm test` runs the Node suite in `test/`. It needs no Cloudflare account. GitHub Actions runs `npm ci`, `npm test`, and `node --check` on pull requests and on `main`. Manual checks are listed in [TESTING.md](TESTING.md).
 
 ## Limits
 
 - Coursework-style demo. No login. Anyone who knows a `sessionId` can read, search or clear that history.
-- `.dev.vars.example` lists `MAX_HISTORY_MESSAGES`, `AI_TEMPERATURE`, `AI_MAX_TOKENS` and `OPENAI_API_KEY`. The Worker never reads them. History length, token cap and temperature are hardcoded.
+- `.dev.vars.example` lists `MAX_HISTORY_MESSAGES`, `AI_TEMPERATURE`, `AI_MAX_TOKENS`, `OPENAI_API_KEY` and `MAX_CONTEXT_CHARS`. The Worker reads `MAX_CONTEXT_CHARS`. History length, token cap and temperature stay hardcoded.
 - `GET /api/search` with a missing, empty, or blank `q` returns `400 invalid_query`.
 - Empty, blank, or non-string chat messages are rejected with `invalid_message`.
 - [ARCHITECTURE.md](ARCHITECTURE.md) still describes Cloudflare Pages, React and an Agent SDK. The code is vanilla JS served by the Worker.

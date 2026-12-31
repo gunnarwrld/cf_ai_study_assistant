@@ -1,8 +1,7 @@
-// Configuration
-const WORKER_URL =
-  window.location.hostname === "localhost"
-    ? "http://localhost:8787"
-    : "https://cf-ai-study-assistant.gunnarwrld.workers.dev";
+import { apiUrls } from "./api-urls.js";
+
+// Talk to the origin that served this page, including non-default local ports.
+const { httpBase: WORKER_URL, wsOrigin } = apiUrls(window.location);
 
 // State
 let sessionId = localStorage.getItem("sessionId") || generateSessionId();
@@ -63,7 +62,7 @@ function errorText(code) {
 // WebSocket Connection
 function connectWebSocket() {
   const wsUrl =
-    WORKER_URL.replace("http", "ws") + `/api/chat?sessionId=${sessionId}`;
+    wsOrigin + `/api/chat?sessionId=${sessionId}`;
 
   try {
     ws = new WebSocket(wsUrl);

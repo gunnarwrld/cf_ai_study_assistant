@@ -156,6 +156,7 @@ These tests cover:
 - Invalid JSON (`400 invalid_json`) and unexpected Durable Object errors (`500 internal_error` with no exception text)
 - Missing, empty, blank, or non-string chat messages: REST `400 invalid_message` and a WebSocket error frame with the same code; history stays unchanged
 - Missing, empty, or blank search queries: REST `400 invalid_query` and a WebSocket error frame with the same code; a normal query still returns matches
+- `apiUrls` builds HTTP and WebSocket addresses from the page origin, including `127.0.0.1`, non-default local ports, and `https`/`wss`
 
 WebSocket failure frames use the same `handleMessage` result codes. Full socket coverage needs a Workers test harness. The remaining sections below are manual checks.
 
