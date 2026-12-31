@@ -90,6 +90,10 @@ export function normalizeModelText(result) {
   return text;
 }
 
+export function isValidChatMessage(message) {
+  return typeof message === "string" && message.trim() !== "";
+}
+
 export class StudyAgent {
   constructor(state, env) {
     this.state = state;
@@ -136,6 +140,10 @@ export class StudyAgent {
    * Handle incoming chat messages
    */
   async handleMessage(message) {
+    if (!isValidChatMessage(message)) {
+      return { ok: false, status: 400, code: "invalid_message" };
+    }
+
     if (this.turnInFlight) {
       return { ok: false, status: 409, code: "turn_in_progress" };
     }

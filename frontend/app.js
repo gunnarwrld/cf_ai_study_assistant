@@ -32,6 +32,7 @@ const ERROR_COPY = {
   turn_in_progress: "A reply is already in progress. Please wait, then retry.",
   ai_unavailable: "The assistant could not reply. You can retry this message.",
   invalid_json: "The request could not be sent. Please retry.",
+  invalid_message: "The message was empty or invalid. Please enter a question.",
   internal_error: "Something went wrong. Please retry.",
 };
 

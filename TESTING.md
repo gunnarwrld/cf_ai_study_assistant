@@ -154,6 +154,7 @@ These tests cover:
 - A missing Workers AI binding returns REST `502 ai_unavailable` and leaves history unchanged
 - Model failures (`AI.run` throws, empty string, or a result without a string `response`): REST `502 ai_unavailable`, history unchanged, no stored fallback text
 - Invalid JSON (`400 invalid_json`) and unexpected Durable Object errors (`500 internal_error` with no exception text)
+- Missing, empty, blank, or non-string chat messages: REST `400 invalid_message` and a WebSocket error frame with the same code; history stays unchanged
 
 WebSocket failure frames use the same `handleMessage` result codes. Full socket coverage needs a Workers test harness. The remaining sections below are manual checks.
 

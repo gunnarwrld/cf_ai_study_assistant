@@ -47,6 +47,53 @@ async function readJson(response) {
   };
 }
 
+function installWebSocketPair() {
+  const sockets = [];
+  class FakeSocket {
+    constructor() {
+      this.listeners = {};
+      this.sent = [];
+      sockets.push(this);
+    }
+    accept() {}
+    addEventListener(type, fn) {
+      this.listeners[type] = fn;
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+  }
+  globalThis.WebSocketPair = class {
+    constructor() {
+      this.client = new FakeSocket();
+      this.server = new FakeSocket();
+    }
+  };
+  return sockets;
+}
+
+async function openTestSocket(agent) {
+  const sockets = installWebSocketPair();
+  try {
+    await agent.handleWebSocket(
+      new Request("https://example.test/chat", {
+        headers: { Upgrade: "websocket" },
+      })
+    );
+  } catch (error) {
+    if (!String(error.message).includes("200 to 599")) throw error;
+  }
+  return sockets[1];
+}
+
+async function waitForSocketMessage(server, count = 1) {
+  for (let i = 0; i < 50; i++) {
+    if (server.sent.length >= count) return server.sent;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("timed out waiting for WebSocket reply");
+}
+
 describe("StudyAgent chat turns", () => {
   it("stores the user and assistant messages together after a successful turn", async () => {
     const { agent, storage } = createAgent();
@@ -324,6 +371,97 @@ describe("StudyAgent chat turns", () => {
     assert.deepEqual(parsed.body, { error: "ai_unavailable" });
     assert.equal(JSON.stringify(parsed.body).includes("undefined"), false);
     assert.deepEqual(await storage.get("chatHistory"), []);
+  });
+
+  it("rejects a missing REST chat message and leaves history unchanged", async () => {
+    const storage = createStorage({ chatHistory: [] });
+    const { agent } = createAgent({ storage });
+    const parsed = await readJson(
+      await agent.fetch(
+        new Request("https://example.test/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        })
+      )
+    );
+
+    assert.equal(parsed.status, 400);
+    assert.deepEqual(parsed.body, { error: "invalid_message" });
+    assert.deepEqual(await storage.get("chatHistory"), []);
+  });
+
+  it("rejects empty or blank REST chat messages", async () => {
+    const storage = createStorage({ chatHistory: [] });
+    const { agent } = createAgent({ storage });
+
+    for (const message of ["", " "]) {
+      const parsed = await readJson(await agent.fetch(chatRequest(message)));
+      assert.equal(parsed.status, 400);
+      assert.deepEqual(parsed.body, { error: "invalid_message" });
+    }
+
+    assert.deepEqual(await storage.get("chatHistory"), []);
+  });
+
+  it("rejects a non-string REST chat message", async () => {
+    const storage = createStorage({ chatHistory: [] });
+    const { agent } = createAgent({ storage });
+    const parsed = await readJson(
+      await agent.fetch(
+        new Request("https://example.test/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: 12 }),
+        })
+      )
+    );
+
+    assert.equal(parsed.status, 400);
+    assert.deepEqual(parsed.body, { error: "invalid_message" });
+    assert.deepEqual(await storage.get("chatHistory"), []);
+  });
+
+  it("rejects a blank WebSocket chat message and keeps the socket usable", async () => {
+    const storage = createStorage({ chatHistory: [] });
+    const { agent } = createAgent({ storage });
+    const server = await openTestSocket(agent);
+
+    await server.listeners.message({
+      data: JSON.stringify({ type: "chat", message: "  " }),
+    });
+    const afterBlank = await waitForSocketMessage(server, 1);
+    assert.deepEqual(afterBlank[0], { type: "error", code: "invalid_message" });
+    assert.deepEqual(await storage.get("chatHistory"), []);
+
+    await server.listeners.message({
+      data: JSON.stringify({ type: "chat", message: "valid question" }),
+    });
+    const afterValid = await waitForSocketMessage(server, 2);
+    assert.equal(afterValid[1].type, "response");
+    assert.equal(afterValid[1].response, "A helpful answer.");
+
+    const history = await storage.get("chatHistory");
+    assert.equal(history.length, 2);
+    assert.equal(history[0].content, "valid question");
+  });
+
+  it("still accepts a normal non-empty string after a rejected message", async () => {
+    const storage = createStorage({ chatHistory: [] });
+    const { agent } = createAgent({ storage });
+
+    const rejected = await readJson(await agent.fetch(chatRequest("")));
+    assert.equal(rejected.status, 400);
+
+    const accepted = await readJson(
+      await agent.fetch(chatRequest("What is gravity?"))
+    );
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.response, "A helpful answer.");
+
+    const history = await storage.get("chatHistory");
+    assert.equal(history.length, 2);
+    assert.equal(history[0].content, "What is gravity?");
   });
 
   it("returns 500 with a fixed body when storage throws", async () => {
