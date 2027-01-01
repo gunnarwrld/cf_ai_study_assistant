@@ -6,6 +6,7 @@
 export const DEFAULT_MAX_CONTEXT_CHARS = 12000;
 export const MAX_CONTEXT_MESSAGES = 10;
 export const MAX_STORED_MESSAGES = 50;
+export const DEFAULT_HISTORY_LIMIT = 20;
 export const LEGACY_ERROR_REPLY =
   "Sorry, I encountered an error processing your request. Please try again.";
 
@@ -96,6 +97,29 @@ export function isValidChatMessage(message) {
 
 export function isValidSearchQuery(query) {
   return typeof query === "string" && query.trim() !== "";
+}
+
+export function parseHistoryLimit(value) {
+  if (value === undefined) return DEFAULT_HISTORY_LIMIT;
+
+  if (typeof value === "string") {
+    if (!/^[1-9]\d*$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed <= MAX_STORED_MESSAGES
+      ? parsed
+      : null;
+  }
+
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= MAX_STORED_MESSAGES
+  ) {
+    return value;
+  }
+
+  return null;
 }
 
 export class StudyAgent {
@@ -226,7 +250,7 @@ export class StudyAgent {
   /**
    * Get chat history for a user
    */
-  async getChatHistory(limit = 20) {
+  async getChatHistory(limit = DEFAULT_HISTORY_LIMIT) {
     await this.initialize();
     const chatHistory = (await this.state.storage.get("chatHistory")) || [];
     return chatHistory.slice(-limit);
@@ -292,7 +316,12 @@ export class StudyAgent {
       }
 
       if (path === "/history" && request.method === "GET") {
-        const limit = parseInt(url.searchParams.get("limit") || "20");
+        const rawLimit = url.searchParams.get("limit");
+        const limit =
+          rawLimit === null ? DEFAULT_HISTORY_LIMIT : parseHistoryLimit(rawLimit);
+        if (limit === null) {
+          return jsonResponse({ error: "invalid_limit" }, 400);
+        }
         const history = await this.getChatHistory(limit);
         return jsonResponse(history);
       }
@@ -353,7 +382,17 @@ export class StudyAgent {
             })
           );
         } else if (data.type === "getHistory") {
-          const history = await this.getChatHistory(data.limit || 20);
+          const limit = parseHistoryLimit(data.limit);
+          if (limit === null) {
+            server.send(
+              JSON.stringify({
+                type: "error",
+                code: "invalid_limit",
+              })
+            );
+            return;
+          }
+          const history = await this.getChatHistory(limit);
           server.send(
             JSON.stringify({
               type: "history",
