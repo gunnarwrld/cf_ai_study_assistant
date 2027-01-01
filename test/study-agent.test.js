@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   StudyAgent,
   LEGACY_ERROR_REPLY,
+  MAX_STORED_MESSAGES,
   SYSTEM_PROMPT,
 } from "../worker/study-agent.js";
 
@@ -532,6 +533,101 @@ describe("StudyAgent chat turns", () => {
     const afterValid = await waitForSocketMessage(server, 3);
     assert.equal(afterValid[2].type, "searchResults");
     assert.equal(afterValid[2].results.length, 1);
+  });
+
+  it("returns the same newest history for equivalent REST and WebSocket limits", async () => {
+    const chatHistory = Array.from({ length: MAX_STORED_MESSAGES }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `message-${i}`,
+      timestamp: i,
+    }));
+    const storage = createStorage({ chatHistory });
+    const { agent } = createAgent({ storage });
+    const server = await openTestSocket(agent);
+    const cases = [
+      { query: "", wsLimit: undefined, expected: 20 },
+      { query: "?limit=1", wsLimit: 1, expected: 1 },
+      { query: "?limit=20", wsLimit: 20, expected: 20 },
+      { query: "?limit=50", wsLimit: 50, expected: 50 },
+    ];
+
+    for (const { query, wsLimit, expected } of cases) {
+      const rest = await readJson(
+        await agent.fetch(
+          new Request(`https://example.test/history${query}`, { method: "GET" })
+        )
+      );
+      assert.equal(rest.status, 200);
+      assert.equal(rest.body.length, expected);
+
+      const before = server.sent.length;
+      const payload = { type: "getHistory" };
+      if (wsLimit !== undefined) payload.limit = wsLimit;
+      await server.listeners.message({ data: JSON.stringify(payload) });
+      const sent = await waitForSocketMessage(server, before + 1);
+      const reply = sent[before];
+      assert.equal(reply.type, "history");
+      assert.equal(reply.history.length, expected);
+      assert.deepEqual(
+        reply.history.map((msg) => msg.content),
+        chatHistory.slice(-expected).map((msg) => msg.content)
+      );
+      assert.deepEqual(
+        rest.body.map((msg) => msg.content),
+        chatHistory.slice(-expected).map((msg) => msg.content)
+      );
+    }
+  });
+
+  it("rejects invalid history limits on REST and WebSocket without returning history", async () => {
+    const chatHistory = Array.from({ length: MAX_STORED_MESSAGES }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `message-${i}`,
+      timestamp: i,
+    }));
+    const storage = createStorage({ chatHistory });
+    const { agent } = createAgent({ storage });
+    const server = await openTestSocket(agent);
+    const invalidValues = [
+      0,
+      -1,
+      1.5,
+      "abc",
+      "20abc",
+      51,
+      "",
+      "1.5",
+      null,
+    ];
+
+    for (const value of invalidValues) {
+      const rest = await readJson(
+        await agent.fetch(
+          new Request(
+            `https://example.test/history?limit=${encodeURIComponent(String(value))}`,
+            { method: "GET" }
+          )
+        )
+      );
+      assert.equal(rest.status, 400);
+      assert.deepEqual(rest.body, { error: "invalid_limit" });
+
+      const before = server.sent.length;
+      await server.listeners.message({
+        data: JSON.stringify({ type: "getHistory", limit: value }),
+      });
+      const sent = await waitForSocketMessage(server, before + 1);
+      assert.deepEqual(sent[before], { type: "error", code: "invalid_limit" });
+      assert.equal(sent.some((msg) => msg.type === "history"), false);
+    }
+
+    const beforeValid = server.sent.length;
+    await server.listeners.message({
+      data: JSON.stringify({ type: "getHistory", limit: 3 }),
+    });
+    const afterValid = await waitForSocketMessage(server, beforeValid + 1);
+    assert.equal(afterValid[beforeValid].type, "history");
+    assert.equal(afterValid[beforeValid].history.length, 3);
   });
 
   it("returns 500 with a fixed body when storage throws", async () => {

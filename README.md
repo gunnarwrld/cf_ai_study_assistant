@@ -42,11 +42,11 @@ The Worker reads `sessionId` from the query string, then `X-Session-ID`, then a 
 | --- | --- | --- |
 | `GET` | `/health` | `{ "status": "ok", "timestamp": ... }` |
 | `POST` | `/api/chat?sessionId=` | Body `{ "message": "..." }`. Returns `{ response, timestamp }` |
-| `GET` | `/api/history?sessionId=&limit=` | Last messages. Default `limit` is 20 |
+| `GET` | `/api/history?sessionId=&limit=` | Last messages. `limit` must be an integer from 1 to 50 and defaults to 20 when omitted; invalid values return `400 {"error":"invalid_limit"}` |
 | `DELETE` | `/api/history?sessionId=` | Clears that session's history |
 | `GET` | `/api/search?sessionId=&q=` | Messages whose text contains `q` |
 
-WebSocket messages: `{ "type": "chat", "message": "..." }`, `{ "type": "getHistory", "limit": 20 }`, `{ "type": "search", "query": "..." }`.
+WebSocket messages: `{ "type": "chat", "message": "..." }`, `{ "type": "getHistory", "limit": 20 }`, `{ "type": "search", "query": "..." }`. Both REST and WebSocket accept the same history limit: an integer from 1 to 50, defaulting to 20 only when omitted. Invalid limits return `400 {"error":"invalid_limit"}` or `{ "type": "error", "code": "invalid_limit" }`.
 
 ## Quick start
 
