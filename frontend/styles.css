@@ -249,6 +249,24 @@ header h1 {
   text-align: right;
 }
 
+.chat-error {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--error);
+  border-radius: 12px;
+  background: #fef2f2;
+  color: var(--text-primary);
+}
+
+.chat-error p {
+  margin: 0;
+  font-size: 14px;
+}
+
 .typing-indicator {
   display: flex;
   gap: 4px;
